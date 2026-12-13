@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pavo Pico II Sim</title>
+<style>
+  :root { --osd: #f4f4f4; --warn: #ffcc33; --bad: #ff4b3a; --panel: rgba(18,20,24,.94); --line: #2c3038; --acc: #ff6a2b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #e8e8e8; }
+  #view { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas#gl { display: block; }
+  #osd { position: fixed; pointer-events: none; font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; color: var(--osd); text-shadow: 0 0 3px #000, 0 0 2px #000; font-weight: 600; }
+  #osd .o { position: absolute; font-size: clamp(11px, 1.6vh, 20px); white-space: pre; }
+  #osd .big { font-size: clamp(16px, 3vh, 34px); }
+  #osd .warn { color: var(--warn); }
+  #osd .bad { color: var(--bad); }
+  #cross { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: clamp(14px, 2.2vh, 26px); opacity: .8; }
+  #center-msg { position: absolute; left: 50%; top: 62%; transform: translate(-50%, -50%); text-align: center; }
+  #graph { position: fixed; right: 10px; bottom: 10px; width: 420px; height: 200px; background: rgba(0,0,0,.55); border: 1px solid #333; display: none; }
+  #topbar { position: fixed; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 5; }
+  button { background: #23262d; color: #eee; border: 1px solid #3a3f49; padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+  button:hover { border-color: var(--acc); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #111; font-weight: 700; }
+  #panel { position: fixed; top: 0; right: 0; width: min(560px, 100vw); height: 100%; background: var(--panel); border-left: 1px solid var(--line); z-index: 10; display: none; flex-direction: column; }
+  #panel.open { display: flex; }
+  #tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); }
+  #tabs button { border-radius: 6px 6px 0 0; border-bottom: none; }
+  #tabs button.on { background: var(--acc); color: #111; border-color: var(--acc); }
+  #tabbody { padding: 14px 16px 40px; overflow: auto; flex: 1; font-size: 14px; line-height: 1.45; }
+  #tabbody h3 { margin: 16px 0 6px; font-size: 15px; color: #fff; }
+  #tabbody label { display: grid; grid-template-columns: 1fr 160px; align-items: center; gap: 8px; margin: 6px 0; }
+  #tabbody input[type=number], #tabbody select { width: 100%; background: #111318; color: #eee; border: 1px solid #3a3f49; border-radius: 4px; padding: 4px 6px; font: inherit; }
+  #tabbody input[type=range] { width: 100%; }
+  table.pid { border-collapse: collapse; width: 100%; }
+  table.pid th, table.pid td { border: 1px solid var(--line); padding: 3px; text-align: center; }
+  table.pid input { width: 58px; background: #111318; color: #eee; border: 1px solid #3a3f49; border-radius: 4px; padding: 2px 4px; }
+  .muted { color: #9aa0aa; font-size: 12.5px; }
+  .bars { display: grid; grid-template-columns: 70px 1fr 50px; gap: 4px 8px; align-items: center; font-size: 12px; }
+  .bar { height: 10px; background: #111318; border: 1px solid #333; position: relative; }
+  .bar > i { position: absolute; top: 0; bottom: 0; background: var(--acc); }
+  #wizard { background: #111318; border: 1px solid var(--acc); border-radius: 8px; padding: 10px; margin: 10px 0; }
+  #help-overlay { position: fixed; left: 50%; transform: translateX(-50%); bottom: 10px; pointer-events: none; font-size: 12.5px; color: #ddd; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; z-index: 4; }
+  kbd { background: #2b2f37; border: 1px solid #444; border-radius: 3px; padding: 0 4px; font-size: 11.5px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<div id="view"><canvas id="gl"></canvas></div>
+<div id="osd">
+  <div class="o" id="o-tl" style="left:3%;top:4%"></div>
+  <div class="o" id="o-tr" style="right:3%;top:10%;text-align:right"></div>
+  <div class="o" id="o-bl" style="left:3%;bottom:4%"></div>
+  <div class="o" id="o-br" style="right:3%;bottom:4%;text-align:right"></div>
+  <div class="o" id="o-bc" style="left:50%;top:4%;transform:translateX(-50%);text-align:center"></div>
+  <div class="o" id="cross">-+-</div>
+  <div class="o big" id="center-msg"></div>
+</div>
+<canvas id="graph" width="840" height="400"></canvas>
+<div id="help-overlay"></div>
+<div id="topbar">
+  <button id="btn-reset" title="R">Reset (R)</button>
+  <button id="btn-view" title="C">Câmera (C)</button>
+  <button id="btn-graph" title="T">Blackbox (T)</button>
+  <button id="btn-panel" class="primary">⚙ Config</button>
+</div>
+<div id="panel">
+  <div id="tabs"></div>
+  <div id="tabbody"></div>
+</div>
+<script type="module" src="./src/app/main.js"></script>
+</body>
+</html>

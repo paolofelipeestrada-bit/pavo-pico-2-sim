@@ -1,0 +1,13 @@
+{
+  "name": "pavo-pico-2-sim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Simulador FPV fisicamente calibrado do BetaFPV Pavo Pico II (LAVA II 2S, DJI O4, DJI FPV Remote Controller 3)",
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "report": "node tools/report.mjs"
+  },
+  "license": "MIT"
+}
