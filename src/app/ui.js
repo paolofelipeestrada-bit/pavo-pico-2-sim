@@ -107,6 +107,39 @@ export class SettingsPanel {
     this.h('DJI FPV Remote Controller 3');
     this.p(`Conecte o RC3 ao computador com um cabo USB-C <b>de dados</b> (o cabo de carga sozinho às vezes não é reconhecido). Ele aparece como joystick. Mexa um stick para o navegador "acordar" o controle e então rode a calibração.<br>
       Dica: no RC3 o throttle vem com mola no centro. Para voar como num drone de verdade, ajuste o parafuso de tensão/mola do throttle (veja o manual do RC3) — o simulador funciona nos dois casos.`);
+    // ---- conexão direta (WebHID) + diagnóstico
+    const hidBox = document.createElement('div');
+    hidBox.id = 'wizard';
+    hidBox.innerHTML = `<b>O controle não aparece?</b> Clique abaixo para ler o RC3 direto pela USB (WebHID — só Chrome/Edge).
+      Na janela que abrir, escolha o dispositivo DJI e clique em "Conectar".`;
+    const hb = document.createElement('button');
+    hb.className = 'primary';
+    hb.textContent = 'Conectar RC3 direto (USB/WebHID)';
+    hb.style.margin = '8px 6px 0 0';
+    hb.onclick = async () => { if (await inp.hid.request(false)) inp.onHidConnected(); this.render(); };
+    const hb2 = document.createElement('button');
+    hb2.textContent = 'Mostrar todos os dispositivos HID';
+    hb2.onclick = async () => { if (await inp.hid.request(true)) inp.onHidConnected(); this.render(); };
+    hidBox.appendChild(hb); hidBox.appendChild(hb2);
+    const diag = document.createElement('div');
+    diag.id = 'diag';
+    diag.className = 'muted';
+    diag.style.marginTop = '8px';
+    hidBox.appendChild(diag);
+    const tips = document.createElement('details');
+    tips.innerHTML = `<summary style="cursor:pointer;margin-top:8px">Checklist de problemas (o que já resolveu para outros pilotos)</summary>
+      <ol class="muted" style="padding-left:18px">
+        <li><b>Ligue o RC3 antes</b> de plugar o cabo (aperte o botão de energia uma vez e depois segure). Ele entra no modo simulador sozinho ao conectar na USB.</li>
+        <li>Use um cabo <b>USB-C de dados</b>. Cabo só de carga é a causa mais comum de "não aparece nada".</li>
+        <li>Plugue direto numa porta do PC (ou num hub com fonte). Evite hub sem alimentação e porta frontal fraca.</li>
+        <li>Depois de plugar, <b>clique na página e mexa um stick</b>: o Chrome só mostra joysticks depois de um movimento com a aba em foco.</li>
+        <li><b>Windows:</b> aperte Win+R, digite <code>joy.cpl</code> e Enter. Se o "DJI Virtual Joystick" aparecer lá e os sticks se mexerem em Propriedades, o Windows vê o controle. Se não aparecer, olhe no Gerenciador de Dispositivos (às vezes ele aparece com driver libusb/WinUSB do DJI Assistant 2; nesse caso o WebHID e a Gamepad API não enxergam).</li>
+        <li><b>macOS:</b> o macOS não trata o RC3 como gamepad. Use o botão "Conectar RC3 direto" acima.</li>
+        <li>Se nada funcionar: desligue o RC3 segurando o botão de energia ~3 s, desplugue, ligue de novo e replugue.</li>
+      </ol>`;
+    hidBox.appendChild(tips);
+    this.body.appendChild(hidBox);
+
     const st = document.createElement('div');
     st.id = 'live-axes';
     this.body.appendChild(st);
@@ -160,6 +193,14 @@ export class SettingsPanel {
   updateLive() {
     const el = document.getElementById('live-axes');
     if (!el) return;
+    const dg = document.getElementById('diag');
+    if (dg) {
+      const inp = this.app.input;
+      const pads = inp.pads();
+      const hid = inp.hid;
+      dg.innerHTML = `Gamepad API: ${pads.length ? pads.map((p) => `<br>• ${p.id} (${p.axes.length} eixos, ${p.buttons.length} botões)`).join('') : 'nenhum joystick visível'}<br>
+        WebHID: ${!navigator.hid ? 'não suportado neste navegador' : hid.device ? `conectado a ${hid.id}, ${hid.reports} pacotes recebidos (tamanho ${hid.lastLen} bytes)${hid.reports === 0 ? ' — nenhum dado ainda: mexa um stick' : ''}` : 'não conectado'}${hid.error ? `<br><span style="color:#f86">${hid.error}</span>` : ''}`;
+    }
     const raw = this.app.input.lastRaw;
     const rc = this.app.lastRc;
     if (this.wizard) this.wizard.tick();

@@ -1,3 +1,5 @@
+import { Rc3Hid } from './rc3hid.js';
+
 // Entrada: Gamepad API (DJI FPV Remote Controller 3 via USB-C aparece como joystick HID)
 // + teclado como alternativa. Mapeamento e calibração salvos no localStorage.
 
@@ -30,6 +32,8 @@ export class Input {
     this.kbMode = 'acro';
     this.useKeyboard = false;
     this.lastRaw = null;
+    this.hid = new Rc3Hid();
+    this.hid.autoConnect().then((ok) => { if (ok) this.onHidConnected(); });
     window.addEventListener('keydown', (e) => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       this.keys.add(e.code);
@@ -54,16 +58,35 @@ export class Input {
 
   save() { localStorage.setItem(STORE, JSON.stringify(this.mapping)); }
 
+  pads() { return navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : []; }
+
   gamepad() {
-    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+    const pads = this.pads();
     if (!pads.length) return null;
-    return pads.find((p) => p.id === this.mapping.gamepadId) || pads.find((p) => p.axes.length >= 4) || pads[0];
+    return pads.find((p) => p.id === this.mapping.gamepadId)
+      || pads.find((p) => /dji|2ca3/i.test(p.id))
+      || pads.find((p) => p.axes.length >= 4) || pads[0];
   }
 
+  // Estado bruto do controle: WebHID (RC3 direto) tem prioridade sobre a Gamepad API.
   rawState() {
+    const h = this.hid.current();
+    if (h) return { id: this.hid.id, axes: [...h.axes], buttons: [...h.buttons] };
     const gp = this.gamepad();
     if (!gp) return null;
     return { id: gp.id, axes: [...gp.axes], buttons: gp.buttons.map((b) => b.value) };
+  }
+
+  // Ao conectar o RC3 por WebHID pela primeira vez, aplica o mapeamento conhecido
+  // (Modo 2: eixo 0 roll, 1 pitch, 2 throttle, 3 yaw; cima = positivo).
+  onHidConnected() {
+    this.useKeyboard = false;
+    if (!/WebHID/.test(this.mapping.gamepadId)) {
+      const m = this.mapping;
+      const ax = (axis) => ({ axis, invert: false, min: -1, center: 0, max: 1 });
+      Object.assign(m, { gamepadId: this.hid.id, roll: ax(0), pitch: ax(1), throttle: ax(2), yaw: ax(3), throttleCentered: true });
+      this.save();
+    }
   }
 
   normAxis(raw, m) {

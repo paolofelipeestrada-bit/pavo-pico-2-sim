@@ -38,6 +38,19 @@ joystick).
 ele, o drone paira com ~53 % do stick e tem só 2,3:1 de empuxo/peso. Para potência total,
 escolha o perfil de rates 2 em **⚙ Config → Betaflight**, no simulador e no drone real.
 
+### O RC3 não aparece?
+
+Abra **⚙ Config → Controle → Conectar RC3 direto (USB/WebHID)**. Esse botão lê o RC3 direto
+pela USB (VID `2ca3`, PID `1021`) e funciona no Chrome e no Edge. É o caminho para quando o
+navegador não mostra o controle como joystick, o que é comum no macOS. A mesma aba tem um
+diagnóstico ao vivo e um checklist com o que já resolveu para outros pilotos:
+
+* ligar o RC3 **antes** de plugar o cabo;
+* usar cabo de dados;
+* plugar direto no PC;
+* clicar na página e mexer um stick;
+* no Windows, conferir em `joy.cpl`.
+
 O throttle do RC3 tem mola central de fábrica. Para sentir como um rádio FPV tradicional,
 ajuste a mola ou o atrito do throttle, como mostra o manual. O simulador funciona dos dois
 jeitos.
