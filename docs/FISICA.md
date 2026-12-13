@@ -131,35 +131,58 @@ R0(SoC) = R0·(1 + 1,2·(1 − SoC)³)
   esferas. Os contatos são resolvidos por impulsos sequenciais (PGS) com restituição e
   atrito de Coulomb. Os dutos amortecem pancadas como no drone real.
 
-## 6. Controladora (Betaflight 4.5)
+## 6. Controladora (Betaflight 4.5) com o dump de fábrica do Pico II
 
-* **Rates "Actual"** (padrão: centro 70°/s, máximo 670°/s, expo 0) e **Betaflight** (RC
-  Rate, Super Rate, Expo), com as fórmulas do código do Betaflight.
-* **PID com as mesmas escalas internas** do Betaflight (P × 0,032029, I × 0,244381,
-  D × 0,000529, F × 0,013754, soma ÷ 1000). Assim os números do Configurator têm o mesmo
-  peso. Os padrões do BF 4.5 são:
+A configuração padrão vem do **`dump all` de um Pavo Pico II O4 de fábrica** (Betaflight 4.5.0,
+STM32F405, alvo BETAFPVF405), guardado em `presets/pavo-pico-ii-o4-stock.txt`. O simulador lê
+o dump com o mesmo leitor que aceita qualquer `diff all`/`dump all` colado na aba Betaflight.
 
-  | Eixo | P | I | D | F | D-min |
-  |---|---|---|---|---|---|
-  | Roll | 45 | 80 | 40 | 120 | 30 |
-  | Pitch | 47 | 84 | 46 | 125 | 34 |
-  | Yaw | 45 | 80 | 0 | 120 | 0 |
+| Configuração (dump) | Valor | O que muda no voo |
+|---|---|---|
+| Perfil de PID 1 "DJI O4" | roll 56/70/50/67, pitch 67/84/68/80, yaw 56/70/0/67 (P/I/D/F); D-min = D | Mais D que o padrão do BF: menos overshoot (3 % contra 14 % no modelo) |
+| Perfil de PID 2 "O4 Pro" | roll 63/79/50/64, pitch 79/100/77/80, yaw 63/79/0/64 | Mais ganho para o O4 Pro, que é mais pesado |
+| `dshot_idle_value` | 1150 (11,5 %) | Idle alto: desce mais devagar com throttle zerado e tem mais autoridade no prop wash |
+| `airmode_start_throttle_percent` | 25 | O airmode só liga depois de passar 25 % de throttle uma vez após armar |
+| Rates 1 | Actual 70/670, `throttle_limit_type = SCALE`, **60 %** | O stick todo em cima entrega 60 % de motor: empuxo/peso cai de **4,35:1 para 2,34:1** e o pairado fica em ~53 % do stick |
+| Rates 2 | Actual 70/670, sem limite | Potência total |
+| Filtros | giro LPF1 desligado, LPF2 PT1 500 Hz, filtro de RPM com 3 harmônicos, D-term PT1 dinâmico 75–150 Hz + 150 Hz | Pouco atraso no giro |
+| TPA | 65 % no D a partir de 1300 (perfil 1) | |
+| Anti-gravity / throttle boost | 80 / 5 | Segura a atitude em socos de throttle |
+| `yaw_motors_reversed` | OFF | Hélices "props in" (padrão do BF) |
+| Modos | ARM AUX4 1900–2100 · ANGLE AUX1 900–1200 · HORIZON AUX1 1300–1700 (ACRO no alto) · FLIP OVER AFTER CRASH AUX2 900–1100 · BEEPER AUX5 | |
+| Bateria | aviso 3,50 V, crítico 3,40 V por célula | Avisos do OSD |
+| `small_angle` | 180 | Arma em qualquer ângulo |
+| `crashflip_expo` | 35 | Curva do turtle mode |
+| Rádio | `serialrx_provider = SBUS` (RC3 → Goggles N3 → O4 → SBUS) | |
 
-* **Filtros:**
-  * giroscópio PT1 de 250 Hz + 500 Hz;
-  * D-term PT1 de 75 Hz + 150 Hz;
-  * suavização de RC PT3 de 40 Hz;
-  * feedforward com suavização.
-* **D on measurement**, D-min/D-max, iterm_relax, limite de I-term, TPA no D (65 % a partir
-  de 35 % de throttle), pidsum_limit.
-* **Mixer QuadX com airmode**, com a mesma lógica do `mixer.c`: reescala quando o pedido
-  passa de 100 % e desloca o throttle.
-* **Modos ACRO, HORIZON e ANGLE** (limite de 60°).
-* **Ruído do giroscópio** proporcional à rotação dos motores, como vibração residual depois
-  do filtro de RPM.
+### Como a controladora é simulada
 
-**Validação do loop:** um degrau de roll de 440°/s chega a 90 % em ~36 ms, com pico 13 %
-acima do alvo e erro RMS de 1,4°/s depois de assentar.
+* **Rates:** "Actual" e "Betaflight", com as fórmulas do código, mais o limite de throttle
+  SCALE/CLIP do rate profile.
+* **PID com as escalas internas** do Betaflight (P × 0,032029, I × 0,244381, D × 0,000529,
+  F × 0,013754, soma ÷ 1000). Assim os números do Configurator têm o mesmo peso aqui.
+* **Filtros:** PT1 de giro (0 = desligado), D-term LPF1 dinâmico pela curva
+  `dynLpfCutoffFreq` do BF (`dterm_lpf1_dyn_expo`), LPF2, yaw lowpass do P, suavização de RC
+  e feedforward.
+* **D on measurement**, D-min/D-max, iterm_relax (setpoint, 15 Hz), anti-gravity, throttle
+  boost, TPA no D e pidsum_limit.
+* **Mixer QuadX com airmode** (lógica do `mixer.c`), ativado por
+  `airmode_start_throttle_percent`.
+* **Modos por canal AUX**, com as faixas do dump: ACRO, HORIZON, ANGLE e **FLIP OVER AFTER
+  CRASH (turtle)**. O turtle segue `applyFlipOverAfterCrashModeToMotors()`: escolhe os
+  motores pelo stick, eles giram ao contrário (o modelo do motor aceita rotação reversa, com
+  ~55 % de empuxo) e desligar a chave com o drone armado desarma.
+
+**Validação do loop com o tune da BetaFPV:** um degrau de roll de 343°/s chega a 90 % em ~41 ms,
+com pico 3 % acima do alvo e erro RMS de 0,8°/s. Com os PIDs padrão do BF, o mesmo degrau sobe
+em ~37 ms, mas passa 14 % do alvo.
+
+### O que fica aproximado
+
+* O formato exato do feedforward (`averaging`, `jitter`, `boost`).
+* O TPA de throttle baixo (`tpa_low_*`).
+* O tempo do rc_smoothing automático (o simulador usa PT3 de 40 Hz).
+* O filtro de RPM e o filtro de notch, representados por ruído de giro pequeno.
 
 ## 7. Câmera e vídeo (O4 → Goggles N3)
 
@@ -177,7 +200,7 @@ acima do alvo e erro RMS de 1,4°/s depois de assentar.
 |---|---|---|
 | AUW (O4 + LAVA II 580) | 82,9 g | 53,7 + 29,2 g |
 | Empuxo estático máximo | 91,5 g/motor, 85 mil rpm, 29 A | ~85 g/motor (6,35:1), motor até 10,5 A |
-| Throttle de pairado | 36 % | whoops 2S típicos: 30 a 45 % |
+| Throttle de pairado | 32 % de motor (53 % do stick com o limite de 60 %) | whoops 2S típicos: 30 a 45 % |
 | Corrente em pairado | 3,5 A | — |
 | Autonomia em pairado, 580 mAh | 8:16 | 7:40 (BetaFPV) |
 | Autonomia em pairado, 680 mAh | 9:09 | 9:00 (BetaFPV) |
@@ -187,9 +210,6 @@ acima do alvo e erro RMS de 1,4°/s depois de assentar.
 
 * Não há banco de empuxo público do LAVA 1102 com a GF 45mm-3. Com um teste em balança
   (thrust stand), basta trocar os alvos em `tools/calibrate.mjs`.
-* Os PIDs de fábrica da BetaFPV não são publicados (vêm no dump de CLI). Se você colar o
-  `diff all` do seu Pico II, os valores entram direto na aba PID.
-* O turtle mode (desvirar depois de capotar) ainda não é simulado. Use **R** para reiniciar.
 * O fluxo dentro do duto é modelado só pelos coeficientes globais, sem CFD.
 
 ## Fontes

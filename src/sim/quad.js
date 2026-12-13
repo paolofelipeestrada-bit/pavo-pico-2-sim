@@ -118,7 +118,7 @@ export class Quad {
       tau[0] += -r[2] * T;
       tau[2] += r[0] * T;
       // reação do motor (yaw)
-      const fr = rot.Kt * MOTOR.noLoadCurrent * Math.min(1, rot.omega);
+      const fr = rot.Kt * MOTOR.noLoadCurrent * clamp(rot.omega, -1, 1);
       tau[1] += -rot.spin * (rot.torqueEM - fr);
     }
     busI += (this.vtxPowerW + this.fcPowerW) / Math.max(vBus, 3);

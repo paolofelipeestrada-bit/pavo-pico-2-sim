@@ -1,12 +1,13 @@
 // Painel de configurações (abas) — tudo em português.
 import { VERSIONS, BATTERIES } from '../sim/params.js';
-import { defaultFcConfig, stickToRate } from '../sim/fc.js';
+import { stickToRate, activeModes } from '../sim/fc.js';
+import { parseDump, profileName, rateProfileName } from '../sim/bfdump.js';
 import { CalibrationWizard, defaultMapping } from './input.js';
-import { saveSettings, defaultSettings } from './settings.js';
+import { saveSettings, defaultSettings, rebuildFc } from './settings.js';
 
 const TABS = [
-  ['drone', 'Drone'], ['controle', 'Controle'], ['camera', 'Câmera/O4'], ['rates', 'Rates'],
-  ['pid', 'PID/Filtros'], ['ambiente', 'Ambiente'], ['ajuda', 'Ajuda'],
+  ['drone', 'Drone'], ['controle', 'Controle'], ['betaflight', 'Betaflight'], ['camera', 'Câmera/O4'],
+  ['rates', 'Rates'], ['pid', 'PID/Filtros'], ['ambiente', 'Ambiente'], ['ajuda', 'Ajuda'],
 ];
 
 export class SettingsPanel {
@@ -112,7 +113,12 @@ export class SettingsPanel {
     const btn = document.createElement('button');
     btn.className = 'primary';
     btn.textContent = this.wizard ? 'Reiniciar calibração' : 'Iniciar calibração';
-    btn.onclick = () => { this.wizard = new CalibrationWizard(inp, () => this.render()); this.wizMsg = ''; this.render(); };
+    btn.onclick = () => {
+      const hints = [0, 1, 2, 3].map((ch) => (app.settings.fc.aux || []).filter((a) => a.channel === ch).map((a) => `${a.name} ${a.min}–${a.max}`).join(', '));
+      this.wizard = new CalibrationWizard(inp, () => this.render(), hints);
+      this.wizMsg = '';
+      this.render();
+    };
     this.body.appendChild(btn);
     const rst = document.createElement('button');
     rst.textContent = 'Mapeamento padrão';
@@ -128,7 +134,7 @@ export class SettingsPanel {
         nx.className = 'primary'; nx.textContent = 'Próximo';
         nx.onclick = () => { this.wizMsg = this.wizard.next(false); this.render(); };
         w.appendChild(nx);
-        if (this.wizard.current.id === 'mode') {
+        if (this.wizard.current.id === 'aux') {
           const sk = document.createElement('button');
           sk.textContent = 'Pular'; sk.style.marginLeft = '6px';
           sk.onclick = () => { this.wizMsg = this.wizard.next(true); this.render(); };
@@ -146,7 +152,8 @@ export class SettingsPanel {
       this.field(`Inverter ${a}`, inp.mapping[a].invert, (v) => { inp.mapping[a].invert = v; inp.save(); }, { checkbox: true });
     }
     this.h('Teclado (alternativa)');
-    this.p(`<kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> corta throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, setas = pitch/roll, <kbd>Espaço</kbd> armar, <kbd>1</kbd> ACRO <kbd>2</kbd> HORIZON <kbd>3</kbd> ANGLE, <kbd>R</kbd> reset, <kbd>C</kbd> câmera, <kbd>T</kbd> blackbox, <kbd>G</kbd> volta para o controle.`);
+    this.p(`<kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> corta throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, setas = pitch/roll, <kbd>Espaço</kbd> armar, <kbd>F</kbd> crash flip (turtle), <kbd>1</kbd> ACRO <kbd>2</kbd> HORIZON <kbd>3</kbd> ANGLE, <kbd>R</kbd> reset, <kbd>C</kbd> câmera, <kbd>T</kbd> blackbox, <kbd>G</kbd> volta para o controle.<br>
+      Se uma função (ARM, modo, turtle) não tiver chave AUX calibrada, a tecla correspondente continua funcionando com o controle.`);
     this.liveTimer = () => this.updateLive();
   }
 
@@ -165,11 +172,73 @@ export class SettingsPanel {
     };
     if (rc) {
       html += bar('Roll', rc.roll) + bar('Pitch', rc.pitch) + bar('Yaw', rc.yaw) + bar('Throttle', rc.throttle, 0);
-      html += `<span>Arm</span><span>${rc.arm ? 'LIGADO' : 'desligado'}</span><span></span><span>Modo</span><span>${rc.mode ?? '(teclas 1/2/3)'}</span><span></span>`;
+      html += `<span>ARM</span><span>${rc.armSwitch ? 'LIGADO' : 'desligado'}</span><span></span><span>Modo</span><span>${this.app.sim.fc.turtle ? 'TURTLE' : this.app.sim.fc.mode.toUpperCase()}</span><span></span>`;
+      if (rc.aux) {
+        const act = activeModes(this.app.settings.fc, rc.aux);
+        rc.aux.forEach((v, i) => {
+          const names = (this.app.settings.fc.aux || []).filter((a) => a.channel === i).map((a) => (act.has(a.name) && v >= a.min && v <= a.max + 1 ? `<b style="color:#ff6a2b">${a.name}</b>` : a.name)).join(' ');
+          html += `<span>AUX${i + 1}</span><span>${v === null ? '<i class="muted">não calibrado</i>' : `${v} µs`} ${names}</span><span></span>`;
+        });
+      }
     }
     html += '</div>';
     if (raw) html += `<div class="muted">Eixos brutos: ${raw.axes.map((v, i) => `${i}:${v.toFixed(2)}`).join('  ')}<br>Botões: ${raw.buttons.map((v, i) => (v > 0.5 ? i : null)).filter((x) => x !== null).join(', ') || '-'}</div>`;
     el.innerHTML = html;
+  }
+
+  tab_betaflight() {
+    const app = this.app;
+    const s = app.settings;
+    const dump = parseDump(s.dumpText || '');
+    this.h('Configuração carregada');
+    this.p(`<b>${s.fc.craftName || 'sem nome'}</b> — ${s.fc.firmware || 'versão desconhecida'}<br>
+      Por padrão o simulador usa o <b>dump de fábrica do Pavo Pico II O4</b> (BetaFPV), que você mandou.`, '');
+    const pids = Object.keys(dump.profiles).map(Number).sort();
+    const rates = Object.keys(dump.rateprofiles).map(Number).sort();
+    this.field('Perfil de PID', s.pidProfile, (v) => { s.pidProfile = +v; rebuildFc(s); this.commit(true); this.render(); },
+      { options: pids.map((i) => [i, `${i + 1}: ${profileName(dump, i)}`]) });
+    this.field('Perfil de rates', s.rateProfile, (v) => { s.rateProfile = +v; rebuildFc(s); this.commit(true); this.render(); },
+      { options: rates.map((i) => [i, `${i + 1}: ${rateProfileName(dump, i)}`]) });
+    if (s.fc.throttleLimitType !== 'OFF' && s.fc.throttleLimitPercent < 100) {
+      this.p(`⚠️ Este perfil de rates tem <b>throttle_limit_type = ${s.fc.throttleLimitType}</b> com <b>${s.fc.throttleLimitPercent}%</b>: o stick todo em cima entrega só ${s.fc.throttleLimitPercent}% de motor (bom para aprender, mas o drone fica bem mais fraco). O perfil de rates 2 do seu dump não tem limite.`, '');
+    }
+    this.h('Resumo');
+    const f = s.fc;
+    this.p(`PID roll ${f.pid.roll.slice(0, 4).join('/')}, pitch ${f.pid.pitch.slice(0, 4).join('/')}, yaw ${f.pid.yaw.slice(0, 4).join('/')} (P/I/D/F)<br>
+      Idle ${(f.motorIdle * 100).toFixed(1)}% · airmode ${f.airmode ? `ligado a partir de ${Math.round(f.airmodeStartThrottle * 100)}% de throttle` : 'desligado'} ·
+      TPA ${Math.round(f.tpaRate * 100)}% a partir de ${Math.round(1000 + f.tpaBreakpoint * 1000)}<br>
+      Giro LPF1 ${f.gyroLpfHz || 'off'} / LPF2 ${f.gyroLpf2Hz || 'off'} Hz · D-term ${f.dtermLpfHz}${f.dtermLpfDynMaxHz > f.dtermLpfHz ? `–${f.dtermLpfDynMaxHz} (dinâmico)` : ''} / ${f.dtermLpf2Hz} Hz<br>
+      Avisos de bateria: ${f.vbatWarning.toFixed(2)} V / ${f.vbatCritical.toFixed(2)} V por célula`);
+    this.h('Modos (aux)');
+    const t = document.createElement('table');
+    t.className = 'pid';
+    t.innerHTML = '<tr><th>Modo</th><th>Canal</th><th>Faixa (µs)</th></tr>' + (f.aux || []).map((a) => `<tr><td>${a.name}</td><td>AUX${a.channel + 1}</td><td>${a.min}–${a.max}</td></tr>`).join('');
+    this.body.appendChild(t);
+    this.h('Importar outro dump / diff');
+    this.p('Cole a saída de <code>diff all</code> ou <code>dump all</code> da aba CLI do Betaflight Configurator. PIDs, filtros, rates, limite de throttle, idle, avisos de bateria e modos AUX são lidos.');
+    const ta = document.createElement('textarea');
+    ta.style.cssText = 'width:100%;height:140px;background:#111318;color:#ddd;border:1px solid #3a3f49;border-radius:4px;font:12px monospace';
+    ta.placeholder = '# diff all ...';
+    this.body.appendChild(ta);
+    const imp = document.createElement('button');
+    imp.className = 'primary';
+    imp.textContent = 'Importar';
+    imp.onclick = () => {
+      const d = parseDump(ta.value);
+      if (!Object.keys(d.master).length && !Object.values(d.profiles).some((p) => Object.keys(p).length)) { alert('Não encontrei linhas "set ... = ..." nesse texto.'); return; }
+      s.dumpText = ta.value;
+      s.pidProfile = d.activeProfile;
+      s.rateProfile = d.activeRate;
+      rebuildFc(s);
+      this.commit(true);
+      this.render();
+    };
+    this.body.appendChild(imp);
+    const back = document.createElement('button');
+    back.textContent = 'Voltar ao dump de fábrica do Pico II';
+    back.style.marginLeft = '6px';
+    back.onclick = () => { const d = defaultSettings(); s.dumpText = d.dumpText; s.pidProfile = d.pidProfile; s.rateProfile = d.rateProfile; rebuildFc(s); this.commit(true); this.render(); };
+    this.body.appendChild(back);
   }
 
   tab_camera() {
@@ -239,8 +308,8 @@ export class SettingsPanel {
     f('Angle limit (°)', 'angleLimitDeg'); f('Angle strength', 'angleStrength');
     this.field('Airmode', s.fc.airmode, (v) => { s.fc.airmode = v; this.commit(true); }, { checkbox: true });
     const b = document.createElement('button');
-    b.textContent = 'Restaurar padrões do Betaflight';
-    b.onclick = () => { s.fc = defaultFcConfig(); this.commit(true); this.render(); };
+    b.textContent = 'Recarregar do dump (desfaz edições)';
+    b.onclick = () => { rebuildFc(s); this.commit(true); this.render(); };
     this.body.appendChild(b);
   }
 

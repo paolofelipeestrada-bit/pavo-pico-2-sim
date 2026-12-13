@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Simulator } from '../sim/simulator.js';
+import { activeModes } from '../sim/fc.js';
 import { buildWorld, updateBroadphase } from '../sim/world.js';
 import { VERSIONS } from '../sim/params.js';
 import { buildScene, buildDroneModel } from './scene.js';
@@ -67,16 +68,12 @@ resize();
 
 // ------------------------------------------------------------ teclas globais
 let armLatch = true; // exige a chave de ARM desligada antes de armar
-let kbMode = 'acro';
 window.addEventListener('keydown', (e) => {
   if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.code === 'KeyR') reset();
   if (e.code === 'KeyC') cycleView();
   if (e.code === 'KeyT') toggleGraph();
   if (e.code === 'KeyG') app.input.useKeyboard = false;
-  if (e.code === 'Digit1') kbMode = 'acro';
-  if (e.code === 'Digit2') kbMode = 'horizon';
-  if (e.code === 'Digit3') kbMode = 'angle';
   if (e.code === 'Escape') panel.toggle(false);
 });
 document.getElementById('btn-reset').onclick = () => reset();
@@ -89,6 +86,7 @@ function reset() {
   sim.reset();
   armLatch = true;
   app.input.kbArm = false;
+  app.input.kbFlip = false;
   app.input.kbThrottle = 0;
 }
 function cycleView() { app.view = app.view === 'fpv' ? 'chase' : app.view === 'chase' ? 'los' : 'fpv'; }
@@ -102,11 +100,13 @@ function updateOsd(rc) {
   const q = sim.quad, b = q.battery, fc = sim.fc;
   const cell = b.cellVoltage;
   const vStr = app.settings.cam.cellAvg ? `${cell.toFixed(2)}V` : `${b.voltage.toFixed(2)}V`;
-  const vCls = cell < 3.3 ? 'bad' : cell < 3.5 ? 'warn' : '';
+  const vWarn = fc.cfg.vbatWarning ?? 3.5, vCrit = fc.cfg.vbatCritical ?? 3.3;
+  const vCls = cell < vCrit ? 'bad' : cell < vWarn ? 'warn' : '';
   $('o-tl').innerHTML = `<span class="${vCls}">▮ ${vStr}</span>  ${q.busCurrent.toFixed(1)}A\n${b.mAhUsed.toFixed(0)}mAh`;
-  $('o-tr').innerHTML = `${fmtTime(sim.flightTime)}\n${fc.mode.toUpperCase()}`;
+  const modeTxt = fc.turtle ? 'TURTLE' : fc.mode.toUpperCase();
+  $('o-tr').innerHTML = `${fmtTime(sim.flightTime)}\n${modeTxt}`;
   const hs = Math.hypot(q.vel[0], q.vel[2]) * 3.6;
-  $('o-bl').innerHTML = `THR ${Math.round(fc.throttle * 100)}%\n${hs.toFixed(0)} km/h`;
+  $('o-bl').innerHTML = `THR ${Math.round(fc.stickThrottle * 100)}%\n${hs.toFixed(0)} km/h`;
   const dist = Math.hypot(q.pos[0] - sim.spawn.pos[0], q.pos[2] - sim.spawn.pos[2]);
   $('o-br').innerHTML = `ALT ${q.pos[1].toFixed(1)}m\nDIST ${dist.toFixed(0)}m`;
   const vname = VERSIONS[app.settings.config.version].label.split('(')[0].replace('Pavo Pico II ', '');
@@ -114,11 +114,12 @@ function updateOsd(rc) {
   warnBlink = (warnBlink + 1) % 60;
   let msg = '';
   if (!fc.armed) {
-    if (armLatch && rc.arm) msg = '<span class="warn">DESLIGUE A CHAVE DE ARM</span>';
+    if (armLatch && rc.armSwitch) msg = '<span class="warn">DESLIGUE A CHAVE DE ARM</span>';
     else if (fc.armBlock === 'THROTTLE') msg = '<span class="warn">THROTTLE ALTO — ABAIXE PARA ARMAR</span>';
     else msg = 'DISARMED';
-  } else if (cell < 3.3) msg = warnBlink < 30 ? '<span class="bad">LAND NOW</span>' : '';
-  else if (cell < 3.5 && fc.throttle < 0.6) msg = warnBlink < 30 ? '<span class="warn">LOW BATTERY</span>' : '';
+  } else if (fc.turtle) msg = '<span class="warn">CRASH FLIP</span>';
+  else if (cell < vCrit) msg = warnBlink < 30 ? '<span class="bad">LAND NOW</span>' : '';
+  else if (cell < vWarn) msg = warnBlink < 30 ? '<span class="warn">LOW BATTERY</span>' : '';
   if (q.lastImpact > 6 && q.time - q.impactTime < 1.0) msg = `<span class="bad">IMPACTO ${(q.lastImpact * 3.6).toFixed(0)} km/h</span>`;
   $('center-msg').innerHTML = msg;
 }
@@ -175,12 +176,23 @@ function frame(now) {
   const rc = app.input.read(dt);
   app.lastRc = rc;
   sim.rc = { roll: rc.roll, pitch: rc.pitch, yaw: rc.yaw, throttle: rc.throttle };
-  sim.fc.mode = rc.mode ?? kbMode;
-  if (!rc.arm) armLatch = false;
-  if (rc.arm && !armLatch && !sim.fc.armed) {
-    if (!sim.fc.tryArm(rc, sim.quad)) armLatch = true; // como no BF: desligar e ligar a chave de novo
+  // Modos pelas faixas AUX do Betaflight (dump); teclado como alternativa
+  const cfg = sim.fc.cfg;
+  const modes = activeModes(cfg, rc.aux);
+  const hasAux = (name) => (cfg.aux || []).some((a) => a.name === name && rc.aux && rc.aux[a.channel] !== null && rc.aux[a.channel] !== undefined);
+  const armSw = hasAux('ARM') ? modes.has('ARM') : rc.kb.arm;
+  const flipSw = hasAux('FLIPOVER') ? modes.has('FLIPOVER') : rc.kb.flip;
+  if (hasAux('ANGLE') || hasAux('HORIZON')) sim.fc.mode = modes.has('ANGLE') ? 'angle' : modes.has('HORIZON') ? 'horizon' : 'acro';
+  else sim.fc.mode = rc.kb.mode;
+  rc.armSwitch = armSw;
+  rc.flipSwitch = flipSw;
+  if (!armSw) armLatch = false;
+  if (armSw && !armLatch && !sim.fc.armed) {
+    if (!sim.fc.tryArm(rc, sim.quad, flipSw)) armLatch = true; // como no BF: desligar e ligar a chave de novo
   }
-  if (!rc.arm && sim.fc.armed) sim.fc.disarm();
+  if (!armSw && sim.fc.armed) sim.fc.disarm();
+  // como no BF: desligar o crash flip com o drone armado desarma
+  if (sim.fc.armed && sim.fc.turtle && !flipSw) sim.fc.disarm();
 
   // ---- física (4 kHz)
   updateBroadphase(world, sim.quad.pos);
@@ -241,7 +253,7 @@ function frame(now) {
   if (app.graph) drawGraph();
   if (panel.open && panel.tab === 'controle' && (panelTick = (panelTick + 1) % 6) === 0) panel.updateLive();
   $('help-overlay').innerHTML = rc.source === 'teclado'
-    ? 'Teclado: <kbd>Espaço</kbd> arma · <kbd>W/S</kbd> throttle · setas pitch/roll · <kbd>A/D</kbd> yaw · <kbd>1/2/3</kbd> modo · <kbd>G</kbd> usar controle'
+    ? 'Teclado: <kbd>Espaço</kbd> arma · <kbd>W/S</kbd> throttle · setas pitch/roll · <kbd>A/D</kbd> yaw · <kbd>1/2/3</kbd> modo · <kbd>F</kbd> turtle · <kbd>G</kbd> usar controle'
     : `Controle: ${rc.source.slice(0, 40)}`;
   requestAnimationFrame(frame);
 }

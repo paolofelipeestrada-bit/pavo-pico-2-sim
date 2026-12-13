@@ -41,45 +41,60 @@ export class Rotor {
 
   get rpm() { return (this.omega * 60) / (2 * Math.PI); }
 
-  // duty: 0..1 (já com idle), escEnabled: false = ESC desligado (motor livre)
+  // duty: 0..1 (já com idle); negativo = rotação reversa (turtle / DShot 3D);
+  // 0 = ESC desligado (motor gira livre).
   step(duty, vBus, vAxial, groundFactor, dt) {
     const w = this.omega;
     // ---- elétrico
     let I;
-    if (duty <= 0) {
+    if (duty === 0) {
       I = 0; // ESC desarmado: sem acionamento (diodos bloqueiam back-EMF < Vbus)
     } else {
       I = (duty * vBus - this.Ke * w) / MOTOR.resistance;
       I = clamp(I, -MOTOR.escCurrentLimit, MOTOR.escCurrentLimit);
     }
     this.current = I;
-    this.busCurrent = I >= 0 ? (duty * I) / MOTOR.escEfficiency : duty * I * MOTOR.escEfficiency;
+    const ad = Math.abs(duty);
+    const pIn = duty * I; // sinal: potência que sai da bateria
+    this.busCurrent = pIn >= 0 ? (ad * Math.abs(I)) / MOTOR.escEfficiency : -(ad * Math.abs(I)) * MOTOR.escEfficiency;
 
     // ---- aerodinâmica
-    let T = PROP.kT * w * w - this.kTv * w * vAxial;
-    let Q = PROP.kQ * w * w - this.kQv * w * vAxial;
-    T = clamp(T, 0, 1.6 * PROP.kT * w * w + 1e-9);
-    Q = Math.max(Q, 0.15 * PROP.kQ * w * w);
+    let T, Q;
+    if (w >= 0) {
+      T = PROP.kT * w * w - this.kTv * w * vAxial;
+      Q = PROP.kQ * w * w - this.kQv * w * vAxial;
+      T = clamp(T, 0, 1.6 * PROP.kT * w * w + 1e-9);
+      Q = Math.max(Q, 0.15 * PROP.kQ * w * w);
+    } else {
+      // hélice girando ao contrário: perfil invertido, ~55% do empuxo, para baixo
+      T = -0.55 * PROP.kT * w * w;
+      Q = -0.8 * PROP.kQ * w * w;
+    }
 
     // Anel de vórtice: razão de descida relativa à velocidade induzida de pairado
-    const vi = Math.sqrt(Math.max(T, 1e-4) / (2 * AIR_DENSITY * this.area));
-    const r = -vAxial / vi;
     let eta = 0;
-    if (r > 0) eta = Math.exp(-((r - 0.9) * (r - 0.9)) / (0.5 * 0.5));
+    if (T > 0) {
+      const vi = Math.sqrt(Math.max(T, 1e-4) / (2 * AIR_DENSITY * this.area));
+      const r = -vAxial / vi;
+      if (r > 0) eta = Math.exp(-((r - 0.9) * (r - 0.9)) / (0.5 * 0.5));
+    }
     this.vrs = eta;
     // ruído colorido ~ 25 Hz
     const a = Math.min(1, dt * 2 * Math.PI * 25);
     this.turb += a * (this.rng.gauss() * 2.2 - this.turb);
-    T *= (1 - AERO.vrsThrustLoss * eta) * (1 + AERO.vrsTurbulence * eta * this.turb);
-    T *= groundFactor;
-    if (T < 0) T = 0;
+    if (T > 0) {
+      T *= (1 - AERO.vrsThrustLoss * eta) * (1 + AERO.vrsTurbulence * eta * this.turb);
+      T *= groundFactor;
+      if (T < 0) T = 0;
+    }
 
     // ---- mecânico
-    const friction = this.Kt * MOTOR.noLoadCurrent * (w > 1 ? 1 : w);
+    const friction = this.Kt * MOTOR.noLoadCurrent * clamp(w, -1, 1);
     const tEM = this.Kt * I;
     this.torqueEM = tEM;
     let wn = w + ((tEM - friction - Q) / MOTOR.rotorInertia) * dt;
-    if (wn < 0) wn = 0;
+    if (duty >= 0 && w >= 0 && wn < 0) wn = 0;
+    if (duty <= 0 && w <= 0 && wn > 0) wn = 0;
     this.omega = wn;
     this.thrust = T;
     this.aeroTorque = Q;

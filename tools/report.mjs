@@ -50,7 +50,7 @@ for (const b of ['lava2_580', 'lava2_680']) {
   let t = 0, info = '';
   hover(sim, 1200, (sec, thr) => {
     t = sec;
-    if (sec === 10) info = `throttle ${(thr * 100).toFixed(1)}%, ${sim.quad.busCurrent.toFixed(2)} A, ${sim.quad.battery.voltage.toFixed(2)} V, ${sim.quad.rotors[0].rpm.toFixed(0)} rpm`;
+    if (sec === 10) info = `stick ${(thr * 100).toFixed(1)}% (motor ${(sim.fc.throttle * 100).toFixed(1)}%), ${sim.quad.busCurrent.toFixed(2)} A, ${sim.quad.battery.voltage.toFixed(2)} V, ${sim.quad.rotors[0].rpm.toFixed(0)} rpm`;
     if (sim.quad.battery.cellVoltage < 3.4) return false;
   });
   out.push(`Hover ${BATTERIES[b].label}: ${info}; autonomia até 3,4 V/cél (sob carga): ${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}, consumido ${sim.quad.battery.mAhUsed.toFixed(0)} mAh`);
@@ -93,11 +93,23 @@ for (const b of ['lava2_580', 'lava2_680']) {
     sim.rc = { roll: stick, pitch: 0, yaw: 0, throttle: thr };
     sim.stepOnce();
     const r = sim.fc.gyro[0];
-    if (t90 < 0 && r > 0.9 * sim.fc.setpoint[0]) t90 = i / 4000;
+    if (t90 < 0 && sim.fc.setpoint[0] > 300 && r > 0.9 * sim.fc.setpoint[0]) t90 = i / 4000;
     if (r > maxRate) maxRate = r;
     if (i > 800) { const e = r - sim.fc.setpoint[0]; osc += e * e; prev++; }
   }
   out.push(`Roll em acro: setpoint ${sim.fc.setpoint[0].toFixed(0)}°/s, 90% em ${(t90 * 1000).toFixed(0)} ms, pico ${maxRate.toFixed(0)}°/s, erro RMS após 200 ms ${Math.sqrt(osc / prev).toFixed(1)}°/s`);
+}
+
+// 5) Efeito do limite de throttle do rate profile 1 (SCALE 60%)
+{
+  const lim = sim => { sim.quad.pos = [0, 50, 0]; sim.fc.tryArm({ throttle: 0 }, sim.quad);
+    for (let i = 0; i < 4000; i++) { sim.rc = { roll: 0, pitch: 0, yaw: 0, throttle: 1 }; sim.quad.vel = [0, 0, 0]; sim.quad.w = [0, 0, 0]; sim.quad.q = [1, 0, 0, 0]; sim.stepOnce(); }
+    return sim.quad.thrustTotal / (sim.quad.mass * GRAVITY); };
+  const a = lim(newSim());
+  const fc2 = defaultFcConfig(); fc2.throttleLimitType = 'OFF';
+  const s2 = new Simulator(defaultConfig(), fc2);
+  const b = lim(s2);
+  out.push(`Empuxo/peso com stick no máximo: rates 1 (throttle SCALE 60%) ${a.toFixed(2)}:1, sem limite ${b.toFixed(2)}:1`);
 }
 
 console.log(out.join('\n'));

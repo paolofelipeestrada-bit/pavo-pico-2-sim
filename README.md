@@ -5,7 +5,7 @@ Simulador FPV calibrado pela física do **BetaFPV Pavo Pico II** com:
 * bateria **LAVA II 2S 580 mAh** (LiHV; também 680 mAh e LAVA 550);
 * **DJI O4 Air Unit** (também O4 Wide e O4 Pro), com imagem em olho de peixe no FOV real;
 * **DJI FPV Remote Controller 3** ligado por USB;
-* controladora que imita o **Betaflight 4.5**: rates, PID, filtros e airmode.
+* controladora que imita o **Betaflight 4.5**, já configurada com o **dump de fábrica do Pico II O4**: PIDs "DJI O4" e "O4 Pro", idle de 11,5 %, limite de throttle, modos AUX e turtle mode. Você pode importar outro `diff all` na aba Betaflight.
 
 A pesquisa, as equações e as fontes estão em **[docs/FISICA.md](docs/FISICA.md)**.
 
@@ -27,8 +27,16 @@ joystick).
    são reconhecidos.
 2. Mexa um stick para o navegador detectar o controle.
 3. Abra **⚙ Config → Controle → Iniciar calibração** e siga os passos: centro, throttle,
-   yaw, pitch, roll, extremos, chave de ARM e, opcionalmente, chave de modo.
+   yaw, pitch, roll, extremos e as chaves **AUX1 a AUX4**, na mesma numeração da aba Receiver
+   do Betaflight. No dump de fábrica:
+   * **AUX1** escolhe o modo: baixo = ANGLE, meio = HORIZON, alto = ACRO;
+   * **AUX2** em baixo liga o turtle;
+   * **AUX4** em alto arma.
 4. Para armar, deixe o throttle no mínimo e ligue a chave de ARM.
+
+**Atenção:** o perfil de rates 1 do dump de fábrica limita o throttle a **60 % (SCALE)**. Com
+ele, o drone paira com ~53 % do stick e tem só 2,3:1 de empuxo/peso. Para potência total,
+escolha o perfil de rates 2 em **⚙ Config → Betaflight**, no simulador e no drone real.
 
 O throttle do RC3 tem mola central de fábrica. Para sentir como um rádio FPV tradicional,
 ajuste a mola ou o atrito do throttle, como mostra o manual. O simulador funciona dos dois
@@ -46,6 +54,7 @@ Os Goggles N3 não recebem vídeo do PC, então o simulador roda na tela do comp
 | Setas | pitch / roll |
 | A / D | yaw |
 | 1 / 2 / 3 | ACRO / HORIZON / ANGLE |
+| F | crash flip / turtle (ligue antes de armar) |
 | R | reset (bateria nova) |
 | C | câmera: FPV → perseguição → visão de fora (LOS) |
 | T | gráfico estilo blackbox (setpoint × giroscópio, motores) |
@@ -85,8 +94,12 @@ Os Goggles N3 não recebem vídeo do PC, então o simulador roda na tela do comp
 npm test
 ```
 
-São 10 testes: massa, empuxo, pairado, autonomia, nivelamento em ANGLE, resposta do PID,
-queda e colisão, arming, rates e bateria.
+São 17 testes:
+
+* **Física:** massa, empuxo, pairado, autonomia, nivelamento em ANGLE, resposta do PID,
+  queda e colisão, arming, rates e bateria.
+* **Betaflight:** leitura do dump, perfis, limite de throttle, modos AUX, airmode e turtle
+  mode.
 
 ## Estrutura
 
@@ -98,9 +111,12 @@ src/sim/              física pura (roda no navegador e no Node)
   battery.js          bateria LiHV
   quad.js             corpo rígido, arrasto, vento, colisões
   fc.js               controladora estilo Betaflight
+  bfdump.js           leitor de dump/diff da CLI do Betaflight
+  presets.js          gerado a partir de presets/*.txt (npm run presets)
   world.js            cenário (gates, bando, árvores) e colisão
   simulator.js        loop de 4 kHz
 src/app/              renderização (Three.js), câmera olho de peixe, controle, painel
 tools/                servidor local, calibração e relatório
 docs/FISICA.md        pesquisa completa
+presets/              dumps do Betaflight (fábrica do Pico II O4)
 ```

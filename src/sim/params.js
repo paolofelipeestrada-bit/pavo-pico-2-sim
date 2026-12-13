@@ -120,7 +120,7 @@ export const GEOMETRY = {
   wheelbase: 0.080, // m (distância diagonal motor-motor)
   // Ordem Betaflight QuadX: 1 traseiro-dir, 2 dianteiro-dir, 3 traseiro-esq, 4 dianteiro-esq
   motorOrder: ['RR', 'FR', 'RL', 'FL'],
-  propsOut: true, // BetaFPV whoops vêm com "props out" (motor direction reversed)
+  propsOut: false, // dump de fábrica: yaw_motors_reversed = OFF → "props in" padrão do BF
 };
 
 export function motorPositions(wheelbase = GEOMETRY.wheelbase) {
